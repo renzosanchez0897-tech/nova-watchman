@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+*.log
+# What it remembers lives in ~/NOVA-watchman and holds client names, emails and addresses. Never commit a copy.
+state.json
+report.html
+notice.txt
+errors.txt
+.env*
