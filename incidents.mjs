@@ -240,7 +240,10 @@ export function incident(state, key, now) {
   const hosted = rule.id !== 'hosting' && ips.some((ip) => isHosting(state.addresses?.[ip]?.network));
   if (hosted) level = Math.min(level + 1, 3);
   const going = time(now) - time(item.at) < HOUR;
-  return { key, item, rule, ips, first, events, pages, facts, level: LEVELS[level], hosted, going };
+  // What the database recorded happened at one moment, so it cannot be still going.
+  const recorded = rule.route === 'typed' || rule.route === 'signedIn' || ['sign-in', 'unknown', 'email', 'wrong-codes'].includes(rule.id);
+  const status = recorded ? 'Happened' : going ? 'Still going' : 'Stopped';
+  return { key, item, rule, ips, first, events, pages, facts, level: LEVELS[level], hosted, going: going && !recorded, status };
 }
 
 function ago(ms) {
@@ -254,7 +257,7 @@ function summary(i, now) {
   const lines = [/[.!?;:]$/.test(item.title) ? item.title : `${item.title}.`, item.detail];
   if (facts.worked) lines.push(`Someone got in from the same address afterwards: ${facts.gotIn.map((e) => e.email || 'a login the log does not name').join(', ')}.`);
   const since = ago(time(now) - time(item.at));
-  if (time(i.first) === time(item.at)) lines.push(`It happened ${since} ago.`);
+  if (i.status === 'Happened' || time(i.first) === time(item.at)) lines.push(`It happened ${since} ago.`);
   else lines.push(i.going ? `Still going: the last one was ${since} ago.` : `Stopped ${since} ago.`);
   if (i.hosted) lines.push('One level more serious than usual: the address is on a network of rented servers or VPNs.');
   return `<p class="lead">${lines.filter(Boolean).map(escape).join(' ')}</p><p>Rule: ${escape(rule.name)}.</p>`;
@@ -363,7 +366,8 @@ const STYLE = `
   table { border-collapse: collapse; width: 100%; font-size: .9rem; }
   th, td { text-align: left; vertical-align: top; padding: .6rem 1rem; }
   th { color: #a9babf; font-weight: 500; white-space: nowrap; }
-  td { border-top: 1px solid #35474d; overflow-wrap: anywhere; }
+  td { border-top: 1px solid #35474d; overflow-wrap: break-word; }
+  td code { white-space: nowrap; }
   tr.this td { background: #2b3b41; }
   time { white-space: nowrap; }
   ol, ul { margin: 0; padding: .8rem 1rem .8rem 2.25rem; border: 1px solid #35474d; border-radius: 14px; background: #222f34; }
@@ -405,7 +409,7 @@ export function incidentHtml(state, key, now) {
   const i = incident(state, key, now);
   const { item, rule } = i;
   const body = `<p class="top"><a href="index.html">All incident reports</a><a href="../report.html">The watchman</a></p>
-<p class="top"><span class="level ${escape(i.level)}">${escape(i.level)}</span><span>${i.going ? 'Still going' : 'Stopped'}</span><span>Written ${escape(both(now))}</span></p>
+<p class="top"><span class="level ${escape(i.level)}">${escape(i.level)}</span><span>${escape(i.status)}</span><span>Written ${escape(both(now))}</span></p>
 <h1>${escape(item.title)}</h1>
 <h2>Summary</h2>
 ${summary(i, now)}
@@ -433,7 +437,7 @@ ${item.client && /^[0-9a-f-]{36}$/.test(item.client) ? `<p><a href="${LIVE}/coac
 
 export function incidentIndexHtml(state, now) {
   const all = Object.entries(state.items).filter(([key, item]) => hasIncident(key, item)).map(([key]) => incident(state, key, now)).sort((a, b) => time(b.item.at) - time(a.item.at));
-  const rows = all.map((i) => `<tr><td><span class="level ${escape(i.level)}">${escape(i.level)}</span></td><td><a href="${escape(incidentFile(i.key))}">${escape(i.item.title)}</a></td><td>${escape(i.rule.name)}</td><td><time datetime="${escape(i.item.at)}">${escape(local(i.item.at))}</time></td><td>${i.going ? 'Still going' : 'Stopped'}</td></tr>`);
+  const rows = all.map((i) => `<tr><td><span class="level ${escape(i.level)}">${escape(i.level)}</span></td><td><a href="${escape(incidentFile(i.key))}">${escape(i.item.title)}</a></td><td>${escape(i.rule.name)}</td><td><time datetime="${escape(i.item.at)}">${escape(local(i.item.at))}</time></td><td>${escape(i.status)}</td></tr>`);
   const body = `<p class="top"><a href="../report.html">The watchman</a></p>
 <h1>Incident reports</h1>
 <p>One report for each security warning, newest first. A report is updated while the same attack goes on. Written ${escape(both(now))}.</p>

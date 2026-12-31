@@ -4,7 +4,7 @@ A private tool on the owner's Mac. It looks at the live coaching app while the M
 
 It watches NOVA, the coaching platform: its Supabase sign-in log, its database and Vercel's visitor counts.
 
-> The screenshots are from a report made with made-up data: invented names, `example.test` emails and internet addresses from the ranges kept for examples. The real report and what the tool remembers stay in `~/NOVA-watchman` and are never in this repository.
+> The screenshots are from reports made with made-up data: invented names, `example.test` emails and internet addresses from the ranges kept for examples. The real reports and what the tool remembers stay in `~/NOVA-watchman` and are never in this repository.
 
 ![The report: what needs a look](screenshots/report.jpg)
 
@@ -51,6 +51,18 @@ Each security warning gets its own report page in `~/NOVA-watchman/incidents`, w
 9. **The rules**: all of them, with the one that fired marked.
 
 The window has an **Open the report** button for the most serious warning that waits for a look. The pages run no code, and everything other people typed is shown as text.
+
+![The list of incident reports, with the level of each](screenshots/incidents.jpg)
+
+![An incident report: summary, level and timeline](screenshots/incident.jpg)
+
+![How it reached the app, the MITRE ATT&CK analysis, what to do now and how to protect the app more](screenshots/incident-analysis.jpg)
+
+![The weak spots an address looked for, and its network](screenshots/weak-spots.jpg)
+
+![Attack text typed into a message, shown as text](screenshots/attack-text.jpg)
+
+These come from a made-up afternoon run through the real rules: an address on a server network looks for weak spots with an attack tool, guesses passwords 12 times and gets blocked by the firewall, and someone makes a coach account with a database command in its name. The same rules were also tested on the live app with a few harmless requests: a `/.env` and a `/wp-login.php`, and a visit that said it was sqlmap. The next check, 8 seconds later, warned about both, and each got its report.
 
 ## What it warns about
 

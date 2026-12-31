@@ -54,6 +54,14 @@ describe('how serious', () => {
   it('says whether it is still going', () => {
     assert.equal(incident(stateWith([warning('failed-log-1', { at: T(10, 13) })]), 'failed-log-1', NOW).going, true);
     assert.equal(incident(stateWith([warning('failed-log-1')]), 'failed-log-1', NOW).going, false);
+    assert.equal(incident(stateWith([warning('failed-log-1')]), 'failed-log-1', NOW).status, 'Stopped');
+  });
+
+  it('something the database recorded happened, and is never still going', () => {
+    const account = warning('account-a1', { title: 'A new coach account was made: Fit Studio', from: undefined, at: T(20, 13) });
+    const found = incident(stateWith([account]), account.key, NOW);
+    assert.equal(found.going, false);
+    assert.equal(found.status, 'Happened');
   });
 });
 
