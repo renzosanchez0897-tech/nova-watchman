@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { emptyState, unread } from './rules.mjs';
-import { addTraffic, device, metricRows, pageName, placeOf, signInRows } from './traffic.mjs';
+import { addTraffic, device, isHosting, metricRows, pageName, placeOf, signInRows, toolOf } from './traffic.mjs';
 
 // Who tried to sign in, from which internet address, and what counts as a warning. The rows copy the real shape of the
 // Supabase and Vercel answers. Addresses are from the ranges kept for examples.
@@ -233,7 +233,96 @@ describe('warnings', () => {
 
   it('one address asking far more than a person can', () => {
     assert.deepEqual(warnings(see({ visitors: [visitor(HOME, { count: 2900 })] })), []);
-    assert.deepEqual(warnings(see({ visitors: [visitor(OTHER, { count: 2000 }), visitor(OTHER, { count: 1500, agent: 'curl/8' })] })), [`${OTHER} asked for 3,500 pages and files in an hour`]);
+    assert.deepEqual(warnings(see({ visitors: [visitor(OTHER, { count: 2000 }), visitor(OTHER, { count: 1500, agent: 'curl/8' })] })).toSorted(), [`${OTHER} asked for 3,500 pages and files in an hour`, `${OTHER} used a script: curl`]);
+  });
+
+  it('keeps the first time and the last time of an attack', () => {
+    const state = see({ auth: tries(5), visits: { from: T(-60), rows: at(5, OTHER) } });
+    const [item] = unread(state);
+    assert.equal(item.first, T(0, 10));
+    assert.equal(item.at, T(4, 10));
+  });
+
+  it('says which weak spots were asked for, most first', () => {
+    const state = see({ probes: [visitor(OTHER, { count: 3, path: '/wp-login.php' }), visitor(OTHER, { count: 9, path: '/.env' }), visitor(OTHER, { at: T(5), count: 2, path: '/.env' })] });
+    assert.deepEqual(unread(state)[0].paths, [{ page: '/.env', count: 11 }, { page: '/wp-login.php', count: 3 }]);
+  });
+});
+
+describe('reconnaissance', () => {
+  const SQLMAP = 'sqlmap/1.8#stable (https://sqlmap.org)';
+  const CENSYS = 'Mozilla/5.0 (compatible; CensysInspect/1.1; +https://about.censys.io/)';
+  const GOOGLE = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+
+  it('names tools by their kind, with its own words only', () => {
+    assert.deepEqual(toolOf(SQLMAP), { kind: 'attack', name: 'sqlmap' });
+    assert.deepEqual(toolOf('Mozilla/5.0 (compatible; Nuclei - Open-source project (github.com/projectdiscovery/nuclei))'), { kind: 'attack', name: 'nuclei' });
+    assert.deepEqual(toolOf(CENSYS), { kind: 'scanner', name: 'censys' });
+    assert.deepEqual(toolOf('python-requests/2.32.3'), { kind: 'script', name: 'python-requests' });
+    assert.deepEqual(toolOf('Go-http-client/1.1'), { kind: 'script', name: 'go-http-client' });
+    for (const agent of [IPHONE, GOOGLE, 'LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)', 'WhatsApp/2.23.20.0', '', undefined]) assert.equal(toolOf(agent), null);
+  });
+
+  it('an attack tool or a scanner, once a day for each address', () => {
+    let state = see({ visitors: [visitor(HOME), visitor(OTHER, { agent: SQLMAP, count: 2 })] });
+    assert.deepEqual(warnings(state), [`${OTHER} used an attack tool: sqlmap`]);
+    for (const item of Object.values(state.items)) item.unread = false;
+    state = see({ visitors: [visitor(OTHER, { agent: SQLMAP, count: 40 }), visitor('198.51.100.30', { agent: CENSYS })] }, T(70), state);
+    assert.deepEqual(warnings(state), ['198.51.100.30 used an internet scanner: censys']);
+  });
+
+  it('a script only when it asks for a lot, or comes from a server network', () => {
+    assert.deepEqual(warnings(see({ visitors: [visitor(HOME, { agent: 'curl/8.7.1', count: 3 })] })), []);
+    assert.deepEqual(warnings(see({ visitors: [visitor(OTHER, { agent: 'python-requests/2.32', count: 60 })] })), [`${OTHER} used a script: python-requests`]);
+    assert.deepEqual(warnings(see({ visitors: [visitor(OTHER, { agent: 'Go-http-client/1.1', count: 2, network: 'DigitalOcean, LLC' })] })), [`${OTHER} used a script: go-http-client`]);
+  });
+
+  it('leaves out search engines that Vercel checked, and the app server', () => {
+    assert.deepEqual(warnings(see({ visitors: [visitor(OTHER, { agent: 'python-requests/2', count: 900, bot: 'pass' }), visitor(SERVER, { agent: 'node-fetch/1.0', count: 900 })], servers: [SERVER] })), []);
+  });
+
+  it('knows networks of rented servers and VPNs', () => {
+    for (const name of ['DigitalOcean, LLC', 'OVH SAS', 'Hetzner Online GmbH', 'Amazon.com, Inc.', 'M247 Europe SRL', 'Contabo GmbH', 'Vultr Holdings LLC']) assert.equal(isHosting(name), true, name);
+    for (const name of ['Comcast Cable Communications, LLC', 'T-Mobile USA, Inc.', 'Claro NXT Telecomunicacoes Ltda', 'Example Cable', '', undefined]) assert.equal(isHosting(name), false, name);
+  });
+
+  it('a sign-in page opened from a server network, once a day for each address', () => {
+    const visits = { from: T(-60), rows: [visit(5, OTHER, 4), visit(9, OTHER, 1)] };
+    const state = see({ visits, visitors: [visitor(HOME), visitor(OTHER, { network: 'Hetzner Online GmbH', country: 'DE' })] });
+    assert.deepEqual(warnings(state), ['A sign-in page was opened from a server network: Hetzner Online GmbH']);
+    assert.equal(unread(state)[0].first, T(5));
+    assert.deepEqual(warnings(see({ visits })), []);
+  });
+
+  it('many password resets or new logins from one address', () => {
+    const reset = (minute, email) => row(T(minute), '/recover', '200', { email });
+    const visits = { from: T(-60), rows: [0, 3, 6, 9, 12].map((m) => visit(m, OTHER)) };
+    assert.deepEqual(warnings(see({ visits, auth: [reset(0, 'a@example.test'), reset(3, 'b@example.test'), reset(6, 'c@example.test'), reset(9, 'd@example.test')] }, T(40))), []);
+    const state = see({ visits, auth: [0, 3, 6, 9, 12].map((m, i) => reset(m, `user${i}@example.test`)) }, T(40));
+    assert.deepEqual(warnings(state), [`${OTHER} asked for 5 password resets`]);
+    assert.match(unread(state)[0].detail, /user0@example\.test/);
+    const made = see({ visits, auth: [0, 3, 6].map((m, i) => row(T(m), '/signup', '200', { email: `new${i}@example.test` })) }, T(40));
+    assert.deepEqual(warnings(made), [`${OTHER} made 3 new logins`]);
+  });
+
+  it('not for an address someone signed in from, unless it is a lot', () => {
+    const visits = { from: T(-60), rows: [visit(5, HOME)] };
+    const state = see({ visits, auth: [good(T(5), 'a@example.test')] });
+    const later = see({ visits, visitors: [visitor(HOME, { agent: 'curl/8.7.1', count: 70 })], firewall: [visitor(HOME, { waf: 'deny', count: 4 })] }, T(50), state);
+    assert.deepEqual(warnings(later), []);
+    assert.deepEqual(warnings(see({ visits, firewall: [visitor(HOME, { waf: 'deny', count: 150 })] }, T(60), later)), [`The firewall stopped ${HOME} 150 times`]);
+  });
+
+  it('what the firewall stopped, once a day for each address, and a lot of it', () => {
+    // Bot Protection challenges a few visitors every day.
+    assert.deepEqual(warnings(see({ firewall: [visitor(OTHER, { waf: 'challenge', count: 99 }), visitor(HOME, { waf: 'allow' })] })), []);
+    const state = see({ firewall: [visitor(OTHER, { waf: 'deny', count: 2 }), visitor(OTHER, { waf: 'allow', count: 50 }), visitor(HOME, { waf: 'allow' })] });
+    assert.deepEqual(warnings(state), [`The firewall stopped ${OTHER} 2 times`]);
+    assert.equal(unread(state)[0].spike, false);
+    const many = unread(see({ firewall: [visitor(OTHER, { waf: 'challenge', count: 80 }), visitor(OTHER, { waf: 'deny', count: 40 })] }))[0];
+    assert.equal(many.title, `The firewall stopped ${OTHER} 120 times`);
+    assert.deepEqual(many.actions, { challenge: 80, deny: 40 });
+    assert.equal(many.spike, true);
   });
 });
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
+import { incidentFile } from './incidents.mjs';
 import { reportHtml } from './report.mjs';
 import { emptyState, merge } from './rules.mjs';
 import { addTraffic } from './traffic.mjs';
@@ -50,6 +51,14 @@ describe('the report', () => {
     const html = reportHtml(state, T(0, 13));
     const order = ['New since you last looked', 'Clients waiting for an answer', 'Logs', 'Internet addresses'].map((title) => html.indexOf(`<h2>${title}`));
     assert.ok(order.every((place, i) => place > 0 && (i === 0 || place > order[i - 1])), String(order));
+  });
+
+  it('links each security warning to its incident report, and not a privacy request', () => {
+    const state = after(emptyState(T(0)), { sign_ins: [signIn], requests: [request] });
+    const html = reportHtml(state, T(0, 13));
+    assert.match(html, new RegExp(`href="incidents/${incidentFile('sign-in-s1')}">Incident report<`));
+    assert.doesNotMatch(html, new RegExp(incidentFile('request-r1')));
+    assert.match(html, /href="incidents\/index\.html">Incident reports</);
   });
 
   it('lists each sign-in and each address, with network, country and device', () => {

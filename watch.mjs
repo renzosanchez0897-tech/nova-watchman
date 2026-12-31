@@ -5,12 +5,16 @@
 //                          Mac app when something is new. Two of three times it only looks at the sign-ins.
 //   node watch.mjs open    the same look, then open the report and count everything on it as seen
 //   node watch.mjs show    only open the last report, for a click in the window, and count everything on it as seen
+//   node watch.mjs incident  open the incident report of the most serious warning waiting for a look, for the other
+//                          button in the window, and count everything as seen. Each security warning has a report in
+//                          ~/NOVA-watchman/incidents, written at every look.
 // The files hold client names, emails and internet addresses, so only this Mac user can open them.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { incidentFiles, incidentToOpen } from './incidents.mjs';
 import { reportHtml } from './report.mjs';
 import { emptyState, markRead, merge, notice } from './rules.mjs';
 import { addTraffic, metricRows } from './traffic.mjs';
@@ -31,6 +35,15 @@ const file = (name) => path.join(DIR, name);
 function save(name, text) {
   writeFileSync(file(`${name}.new`), text, { mode: 0o600 });
   renameSync(file(`${name}.new`), file(name));
+}
+
+// One page for each security warning, and the list of them. A report whose warning is forgotten goes too.
+function saveIncidents(state, now) {
+  mkdirSync(file('incidents'), { recursive: true, mode: 0o700 });
+  chmodSync(file('incidents'), 0o700);
+  const files = incidentFiles(state, now);
+  for (const [name, html] of Object.entries(files)) save(path.join('incidents', name), html);
+  for (const name of readdirSync(file('incidents'))) if (name.endsWith('.html') && !(name in files)) rmSync(file(path.join('incidents', name)));
 }
 
 function loadState(now) {
@@ -63,9 +76,15 @@ async function vercel({ by = [], filter, since, until, step, most = 500 }) {
   return metricRows(JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.lastIndexOf('}') + 1)));
 }
 
-// Every page with a sign-in form, and pages that only break-in programs ask for.
-const SIGN_IN_PAGES = 'requestPath:("/sign-in" OR *invite*)';
-const WEAK_SPOTS = 'requestPath:(*/.env* OR */.git* OR */.aws* OR *.php* OR */wp-* OR */phpmyadmin* OR */cgi-bin*)';
+// Every page with a sign-in form or an email box, and pages that only break-in programs ask for. NOVA has none of those:
+// it has no admin page, no PHP and no files of settings or backups on the web.
+const SIGN_IN_PAGES = 'requestPath:("/sign-in" OR "/forgot-password" OR "/reset-password" OR *invite*)';
+const WEAK_SPOTS = `requestPath:(${[
+  '*/.env*', '*/.git*', '*/.aws*', '*/.ssh*', '*/.vscode*', '*/.DS_Store*', '*/.htaccess*', '*/.svn*',
+  '*.php*', '*/wp-*', '*/phpmyadmin*', '*/cgi-bin*', '*/xmlrpc*',
+  '*/admin*', '*/administrator*', '*/manager/*', '*/server-status*', '*/actuator*', '*/console*', '*/solr*', '*/telescope*', '*/_profiler*',
+  '*/config.json*', '*/config.yml*', '*/backup*', '*.sql', '*.bak', '*.tar.gz', '*/HNAP1*', '*/boaform*', '*/vendor/*',
+].join(' OR ')})`;
 // Pages, without the pictures, code and fonts that every page brings along.
 const PAGES = 'NOT requestPath:(*/_next/* OR */textures/* OR *.webp OR *.png OR *.jpg OR *.svg OR *.ico OR *.js OR *.css OR *.woff2 OR *.webmanifest)';
 // The log answers for one hour only, unless --since says otherwise.
@@ -89,16 +108,17 @@ async function lookAtTraffic(state, now, quick) {
 
   const full = (ask) => (quick ? [] : ask());
   const field = (name, as) => `log_attributes['${name}'] as ${as}`;
-  const [auth, servers, visitors, coach, probes, pages, ...visits] = await Promise.all([
-    supabase(['logs', REMOTE, '--since', '24h', '--sql', `select id, timestamp, ${[field('path', 'path'), field('status', 'status'), field('error_code', 'error_code'), field('auth_event.action', 'action'), field('auth_event.actor_username', 'email'), field('remote_addr', 'remote')].join(', ')} ${LOG} and log_attributes['path'] in ('/token', '/signup') and log_attributes['grant_type'] <> 'refresh_token' order by timestamp desc limit 1000`]),
+  const [auth, servers, visitors, coach, probes, firewall, pages, ...visits] = await Promise.all([
+    supabase(['logs', REMOTE, '--since', '24h', '--sql', `select id, timestamp, ${[field('path', 'path'), field('status', 'status'), field('error_code', 'error_code'), field('auth_event.action', 'action'), field('auth_event.actor_username', 'email'), field('remote_addr', 'remote')].join(', ')} ${LOG} and log_attributes['path'] in ('/token', '/signup', '/recover') and log_attributes['grant_type'] <> 'refresh_token' order by timestamp desc limit 1000`]),
     full(() => supabase(['logs', REMOTE, '--since', '24h', '--sql', `select distinct ${field('remote_addr', 'ip')} ${LOG} and log_attributes['path'] = '/user' limit 1000`])),
-    vercel({ ...day, by: [...place, 'clientUserAgent'] }),
+    vercel({ ...day, by: [...place, 'clientUserAgent', 'botVerified'] }),
     full(() => vercel({ ...day, by: place, filter: 'requestPath:*/coach*' })),
-    full(() => vercel({ ...day, by: place, filter: WEAK_SPOTS })),
+    full(() => vercel({ ...day, by: [...place, 'requestPath'], filter: WEAK_SPOTS })),
+    full(() => vercel({ ...day, by: ['wafAction'], filter: 'wafAction:(challenge OR deny OR rate_limit)' })),
     full(() => Promise.all(pageParts.map((part) => vercel({ ...part, by: ['requestPath'], filter: PAGES, most: 200 })))),
     ...parts.map((part) => vercel({ ...part, filter: SIGN_IN_PAGES })),
   ]);
-  return { quick, auth, servers: servers.map((row) => row.ip), visitors, coach, probes, pages: quick ? null : { from: iso(pagesFrom), rows: pages.flat() }, visits: { from: iso(from), rows: visits.flat() } };
+  return { quick, auth, servers: servers.map((row) => row.ip), visitors, coach, probes, firewall, pages: quick ? null : { from: iso(pagesFrom), rows: pages.flat() }, visits: { from: iso(from), rows: visits.flat() } };
 }
 
 // Both tools write their error as JSON. Anything else, such as no internet, is in the last line they printed. The whole
@@ -115,8 +135,8 @@ function whyItFailed(error) {
 }
 
 const command = process.argv[2];
-if (!['check', 'open', 'show'].includes(command)) {
-  console.error('Use: node watch.mjs check | open | show');
+if (!['check', 'open', 'show', 'incident'].includes(command)) {
+  console.error('Use: node watch.mjs check | open | show | incident');
   process.exit(2);
 }
 
@@ -124,8 +144,9 @@ mkdirSync(DIR, { recursive: true, mode: 0o700 });
 chmodSync(DIR, 0o700);
 const now = new Date().toISOString();
 let state = loadState(now);
-if (command === 'show') {
-  await run('/usr/bin/open', [file('report.html')]);
+if (command === 'show' || command === 'incident') {
+  if (command === 'incident') saveIncidents(state, now);
+  await run('/usr/bin/open', [command === 'show' ? file('report.html') : file(path.join('incidents', incidentToOpen(state, now)))]);
   save('state.json', JSON.stringify(markRead(state), null, 1));
   process.exit(0);
 }
@@ -157,6 +178,7 @@ if (problems.length > 0) {
 
 // Also written by the schedule, so that loading an open report again shows the newest log.
 save('report.html', reportHtml(state, now));
+saveIncidents(state, now);
 if (command === 'check') {
   const said = notice(state, now, existsSync(file('popup.txt')));
   save('state.json', JSON.stringify(said.state, null, 1));

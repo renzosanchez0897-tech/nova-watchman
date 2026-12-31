@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emptyState, findings, merge, notice, remember, unread } from './rules.mjs';
+import { attackKind, emptyState, findings, merge, notice, remember, unread } from './rules.mjs';
 
 // What the watchman calls a warning, what it remembers, and when it speaks up. Run: node --test watchman/
 
@@ -17,6 +17,48 @@ const after = (state, part, now = T(0, 13)) => merge(state, { ...quiet, ...part 
 
 describe('warnings', () => {
   it('nothing on a quiet day', () => assert.deepEqual(findings(quiet), []));
+
+  it('a coach account that someone made', () => {
+    const [found] = findings({ ...quiet, new_accounts: [{ id: 'a1', at: T(5), name: 'Fit Studio', email: 'owner@example.test' }] });
+    assert.equal(found.title, 'A new coach account was made: Fit Studio');
+    assert.match(found.detail, /^owner@example\.test\. If you did not make it/);
+    assert.equal(found.warning, true);
+  });
+
+  it('attack text typed into the app, with its kind and the client it came from', () => {
+    const [found] = findings({ ...quiet, attack_text: [{ field: 'message', id: 'm1', at: T(5), text: "x' OR 1=1 --", client_id: CLIENT }] });
+    assert.equal(found.title, 'Someone typed a database command into a message');
+    assert.equal(found.client, CLIENT);
+    assert.equal(found.key, 'attack-message-m1');
+    assert.deepEqual(warnings({ attack_text: [{ field: 'account name', id: 'a1', at: T(5), text: '<script>alert(1)</script>', client_id: null }] }), ['Someone typed a script into an account name']);
+  });
+});
+
+// The same examples as the NOVA test of overview.sql, which finds the text: app/tests/rls/coach-sign-ins.test.ts.
+describe('which kind of attack text', () => {
+  it('names each kind', () => {
+    const kinds = {
+      'DROP TABLE user;': 'a database command',
+      "x' OR 1=1 --": 'a database command',
+      "admin' or '1'='1": 'a database command',
+      '1 UNION SELECT password FROM users': 'a database command',
+      'a; DELETE FROM clients WHERE 1=1': 'a database command',
+      "Robert'); DROP TABLE students;--": 'a database command',
+      '<script>alert(1)</script>': 'a script',
+      '<img src=x onerror=alert(1)>': 'a script',
+      '{{7*7}}': 'a template trick',
+      '${7*7}': 'a template trick',
+      '../../etc/passwd': 'a path trick',
+      '$(whoami)': 'a shell command',
+    };
+    for (const [text, kind] of Object.entries(kinds)) assert.equal(attackKind(text), kind, text);
+  });
+
+  it('leaves normal text alone', () => {
+    for (const text of ["O'Brien", 'select the meal from the list', 'I will delete from my plan the rice', 'Ana Lopez', 'insert into the app my weight', '<3 see you on Monday', 'cost is 10 or 20', '1 or 2 sets', 'Great job!! :)', null]) {
+      assert.equal(attackKind(text), null, text);
+    }
+  });
 
   it('a new device, but not a known one', () => {
     assert.deepEqual(warnings({ sign_ins: [signIn] }), ['You signed in on a new device: Chrome on Mac']);

@@ -12,6 +12,7 @@ export const EVENTS = {
   code: ['Join code problem', 'bad'],
   in: ['Signed in', 'good'],
   new: ['New login made', 'good'],
+  reset: ['Password reset asked', 'quiet'],
   request: ['Privacy request', 'data'],
   export: ['Export', 'data'],
   delete: ['Client deleted', 'data'],
@@ -27,13 +28,13 @@ const count = (n, one) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : '
 
 // Warnings about traffic start their key with one of these words. Their titles hold no text that other people typed, except
 // an email, which is never an address on its own.
-const TRAFFIC = /^(failed|spread|direct|country|network|probe|flood)-/;
+const TRAFFIC = /^(failed|spread|direct|country|network|probe|flood|tool|hosting|firewall|enum)-/;
 
 function typeOf(key, item) {
   if (key.startsWith('sign-in-')) return 'in';
   if (key.startsWith('request-')) return 'request';
   if (key.startsWith('email-') || key === 'wrong-codes') return 'code';
-  if (TRAFFIC.test(key) || key.startsWith('unknown-') || key.startsWith('bulk-')) return 'warning';
+  if (TRAFFIC.test(key) || /^(unknown|bulk|account|attack)-/.test(key)) return 'warning';
   return item.title.endsWith('deleted a client') ? 'delete' : 'export';
 }
 
