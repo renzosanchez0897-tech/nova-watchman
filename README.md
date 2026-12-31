@@ -2,7 +2,7 @@
 
 A private tool on the owner's Mac. It looks at the live coaching app while the Mac is on: at the sign-ins every 5 minutes, and at everything every 15. It shows a Mac notification when something needs a look, and a window that stays open until you answer it when a sign-in looks strange. It only reads: it cannot change the live app.
 
-It watches [NOVA](https://github.com/renzosanchez0897-tech/nova-coaching-app), the coaching platform: its Supabase sign-in log, its database and Vercel's visitor counts.
+It watches NOVA, the coaching platform: its Supabase sign-in log, its database and Vercel's visitor counts.
 
 > The screenshots are from a report made with made-up data: invented names, `example.test` emails and internet addresses from the ranges kept for examples. The real report and what the tool remembers stay in `~/NOVA-watchman` and are never in this repository.
 
