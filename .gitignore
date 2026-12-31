@@ -5,5 +5,8 @@ node_modules/
 state.json
 report.html
 notice.txt
+popup.txt
 errors.txt
+incidents/
+.dry-run*/
 .env*

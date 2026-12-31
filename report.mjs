@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { logPage } from './log-page.mjs';
 import { EVENTS, logRows } from './log.mjs';
+import { hasIncident, incidentFile } from './incidents.mjs';
 import { unread } from './rules.mjs';
 import { countryName } from './traffic.mjs';
 
@@ -24,7 +25,8 @@ function list(items, tone = '') {
     const title = escape(item.title);
     const linked = UUID.test(item.client ?? '') ? `<a href="${LIVE}/coach/clients/${item.client}">${title}</a>` : title;
     const urgent = tone && item.urgent ? '<b>Urgent</b> ' : '';
-    return `<li><strong>${urgent}${linked}</strong><span>${item.detail ? `${escape(item.detail)} · ` : ''}${escape(when(item.at))}</span></li>`;
+    const report = item.key && hasIncident(item.key, item) ? ` · <a href="incidents/${escape(incidentFile(item.key))}">Incident report</a>` : '';
+    return `<li><strong>${urgent}${linked}</strong><span>${item.detail ? `${escape(item.detail)} · ` : ''}${escape(when(item.at))}${report}</span></li>`;
   };
   return `<ul class="${tone}">${items.map(row).join('')}</ul>`;
 }
@@ -160,7 +162,7 @@ export function reportHtml(state, now) {
 <body>
 <main>
 <h1>NOVA Watchman</h1>
-<p>${escape(checked)}. Watching since ${escape(when(state.since))}.</p>
+<p>${escape(checked)}. Watching since ${escape(when(state.since))}. <a href="incidents/index.html">Incident reports</a></p>
 ${state.error ? `<p class="problem">Could not check everything at ${escape(when(now))}. What is missing here is as it was before. ${escape(state.error)}</p>` : ''}
 <dl>${tiles.map(([name, value]) => `<div><dt>${name}${name === 'Need a look' ? '' : ', 24 hours'}</dt><dd>${value.toLocaleString('en-US')}</dd></div>`).join('')}</dl>
 <h2>New since you last looked</h2>

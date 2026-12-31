@@ -14,6 +14,20 @@ const REQUEST = {
   withdrawal: 'asked to stop future use of their data',
 };
 
+// Text typed to see if the app can be broken: database commands, script tags, template and path tricks, shell commands.
+// overview.sql only returns text that its own pattern finds; these say which kind it is. Both are tested on the same examples.
+const ATTACKS = [
+  ['a database command', /(drop|truncate|alter)\s+table|union(\s+all)?\s+select|insert\s+into\s+\w+\s*(\(|values)|delete\s+from\s+\w+\s*(;|where)|'\s*or\s*'?\d+'?\s*=\s*'?\d|\sor\s+1\s*=\s*1|;\s*--|pg_sleep|sleep\s*\(\s*\d|waitfor\s+delay|information_schema/i],
+  ['a script', /<\s*\/?\s*script|<[^>]*\son\w+\s*=|javascript\s*:|<\s*(iframe|svg|img|object|embed)\b/i],
+  ['a template trick', /\{\{[^}]*\}\}|\$\{[^}]*\}|<%/],
+  ['a path trick', /\.\.\/|\.\.\\|%2e%2e|\/etc\/passwd/i],
+  ['a shell command', /\$\(|\|\s*(sh|bash)\b/i],
+];
+
+export function attackKind(text) {
+  return ATTACKS.find(([, pattern]) => pattern.test(String(text ?? '')))?.[0] ?? null;
+}
+
 const time = (iso) => new Date(iso).getTime();
 const newestFirst = (a, b) => time(b.at) - time(a.at);
 const who = (row) => (row.mine ? 'You' : (row.person ?? 'Someone who has left'));
@@ -48,6 +62,14 @@ export function findings(overview, events = []) {
   }
   for (const bulk of bulkExports(overview.activity)) {
     add(`bulk-${bulk.person_id}`, bulk.at, `${who(bulk)} exported ${bulk.clients} clients within an hour`, true, null, null, true);
+  }
+  // Accounts can only be made through an invite, or by you for a subscriber. Any other new one needs a look.
+  for (const a of overview.new_accounts ?? []) {
+    add(`account-${a.id}`, a.at, `A new coach account was made: ${a.name}`, true, `${a.email ?? 'No owner email'}. If you did not make it for someone, find out how it was made.`);
+  }
+  for (const t of overview.attack_text ?? []) {
+    const kind = attackKind(t.text) ?? 'attack text';
+    add(`attack-${t.field.replaceAll(' ', '_')}-${t.id}`, t.at, `Someone typed ${kind} into ${/^[aeiou]/.test(t.field) ? 'an' : 'a'} ${t.field}`, true, `“${t.text}”. NOVA keeps typed text as plain text, so it did nothing. Someone is testing whether the app can be broken this way.`, t.client_id ?? null);
   }
   for (const r of overview.requests) {
     add(`request-${r.id}`, r.at, `${r.client} ${REQUEST[r.kind] ?? 'sent a privacy request'}`, true, r.details, r.client_id);
